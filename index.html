@@ -282,7 +282,6 @@ function applyResets(s) {
     if (ch.goalSaved === 0 && ch.totalBanked === 0) ch.goalSaved = 5.00;
 
     if (typeof ch.weekSaved !== 'boolean') ch.weekSaved = false;
-    if (ch.weekSaved && ch.weekSavedDate && isoWeek(ch.weekSavedDate) !== isoWeek(todayStr())) ch.weekSaved = false;
     if (typeof ch.weeklyLog !== 'object' || !ch.weeklyLog) ch.weeklyLog = {};
     delete ch.manualStreak;
     if (!Array.isArray(ch.choresDates)) ch.choresDates = [];
