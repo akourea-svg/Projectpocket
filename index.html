@@ -176,7 +176,7 @@ function weekStart() {
   var d = new Date(), day = d.getDay();
   var diff = (day === 6) ? 0 : (day + 1);
   var s = new Date(d); s.setDate(d.getDate() - diff);
-  return s.toISOString().slice(0,10);
+  return s.getFullYear()+'-'+String(s.getMonth()+1).padStart(2,'0')+'-'+String(s.getDate()).padStart(2,'0');
 }
 var _testSaturday = false;
 var _testSnapshot = null;
@@ -184,29 +184,41 @@ var _testMode = false;
 var _lastSaveTime = 0;
 var _testModeSnapshot = null;
 var _testModeState = null;
-function isSaturday() { return _testSaturday || new Date().getDay() === 6; }
-function isSaturdayOrLater() {
-  if (_testSaturday) return true;
-  // True from Saturday of the current week onwards (until new week starts Monday)
-  // Week runs Mon-Sun, Saturday = day 6, Sunday = day 0
-  var day = new Date().getDay();
-  return day === 6 || day === 0;
+
+// Unsaved weeks accumulate in ch.carry until they are added to the pot.
+function carryTotal(ch) {
+  var t = 0;
+  (ch && Array.isArray(ch.carry) ? ch.carry : []).forEach(function(w) { t += (w && +w.net) || 0; });
+  return +t.toFixed(2);
 }
-function currentSavingsWeekStart() {
-  var d = new Date();
-  // Walk back to most recent Saturday (getDay()===6)
-  while (d.getDay() !== 6) d.setDate(d.getDate() - 1);
-  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function savingsDue(ch) { return carryTotal(ch) > 0; }
+function saveBtnLabel(ch) {
+  var n = (ch.carry || []).length, amt = carryTotal(ch).toFixed(2);
+  return n > 1 ? '💰 Add £' + amt + ' from ' + n + ' weeks to pot!' : '💰 Add last week\'s £' + amt + ' to pot!';
+}
+// A week (Sat-Fri) has finished: whatever it earned and was not added to the pot carries forward.
+function closeWeek(ch, newWs) {
+  if (!Array.isArray(ch.carry)) ch.carry = [];
+  var days = ch.weekStart ? Math.round((new Date(newWs + 'T12:00:00') - new Date(ch.weekStart + 'T12:00:00')) / 86400000) : 7;
+  if (!(days >= 4)) { ch.weekStart = newWs; return; } // same week (date-format difference only) - change nothing
+  var weeks = Math.min(52, Math.max(1, Math.round(days / 7)));
+  var first = weekNet(ch);
+  if (first > 0) ch.carry.push({ws: ch.weekStart, net: first});
+  for (var i = 1; i < weeks; i++) ch.carry.push({ws: 'missed', net: WEEKLY_BASE}); // weeks the app was never opened: base allowance
+  ch.weekEarned = 0; ch.weekPenalties = 0; ch.weekStart = newWs;
+}
+function simulateWeekEnd(ch) { // used by Test Saturday mode only
+  if (!Array.isArray(ch.carry)) ch.carry = [];
+  var n = weekNet(ch);
+  if (n > 0) ch.carry.push({ws: ch.weekStart, net: n});
+  ch.weekEarned = 0; ch.weekPenalties = 0;
 }
 
-function savingsDue(ch) {
-  if (_testSaturday) return true;
-  // Show button if savings have not been committed in the current Sat-Fri window
-  var weekStart = currentSavingsWeekStart();
-  if (!ch.weekSavedDate) return true; // never saved
-  // If weekSavedDate >= currentSavingsWeekStart, already saved this window
-  return ch.weekSavedDate < weekStart;
-}
+
+
+
+
+
 
 
 
@@ -214,7 +226,7 @@ function makeChild(id, name, avatar, offset) {
   return {id:id, name:name, avatar:avatar,
     totalSaved:0, goalSaved:0, totalBanked:0, goalName:'My Savings Goal', goalTarget:10,
     weekStart:weekStart(), weekEarned:0, weekPenalties:0,
-    weekSaved:false,
+    weekSaved:false, carry:[],
     weeklyLog:{},
     earningChores:DEFAULT_CHORES.map(function(c,i) {
       return {id:'p'+(offset+i), emoji:c.emoji, name:c.name, done:false, lastDone:''};
@@ -229,7 +241,7 @@ function freshDemoState() {
     {id:'c1', name:'Ada', avatar:'🦁',
      totalSaved:0, goalSaved:7.50, totalBanked:5.00, goalName:'New Toy', goalTarget:10,
      weekStart:weekStart(), weekEarned:0, weekPenalties:0,
-     weekSaved:false, weekSavedDate:'',
+     weekSaved:false, weekSavedDate:'', carry:[],
      weeklyLog:{
        '2026-W23':{daily:18,special:4,days:6,daysSeen:{'2026-06-01':true,'2026-06-02':true,'2026-06-03':true,'2026-06-04':true,'2026-06-05':true,'2026-06-06':true},dayCounts:{'2026-06-01':{daily:4,special:1},'2026-06-02':{daily:3,special:1},'2026-06-03':{daily:4,special:0},'2026-06-04':{daily:3,special:1},'2026-06-05':{daily:2,special:1},'2026-06-06':{daily:2,special:0}}},
        '2026-W24':{daily:8,special:2,days:3,daysSeen:{'2026-06-13':true,'2026-06-14':true,'2026-06-15':true},dayCounts:{'2026-06-13':{daily:4,special:1},'2026-06-14':{daily:2,special:1},'2026-06-15':{daily:2,special:0}}},
@@ -245,7 +257,7 @@ function freshDemoState() {
     {id:'c2', name:'Riley', avatar:'🐷',
      totalSaved:0, goalSaved:7.50, totalBanked:0.00, goalName:'Craft Kit', goalTarget:10,
      weekStart:weekStart(), weekEarned:0, weekPenalties:0,
-     weekSaved:false, weekSavedDate:'',
+     weekSaved:false, weekSavedDate:'', carry:[],
      weeklyLog:{
        '2026-W23':{daily:12,special:2,days:4,daysSeen:{'2026-06-01':true,'2026-06-02':true,'2026-06-04':true,'2026-06-06':true},dayCounts:{'2026-06-01':{daily:3,special:1},'2026-06-02':{daily:3,special:0},'2026-06-04':{daily:4,special:1},'2026-06-06':{daily:2,special:0}}},
        '2026-W24':{daily:6,special:1,days:2,daysSeen:{'2026-06-13':true,'2026-06-14':true},dayCounts:{'2026-06-13':{daily:3,special:1},'2026-06-14':{daily:3,special:0}}},
@@ -272,7 +284,8 @@ function applyResets(s) {
   if (!s || !s.children || !Array.isArray(s.children) || s.children.length < 2) return freshState();
   s.children.forEach(function(ch) {
     if (!ch || typeof ch !== 'object') return;
-    if (ch.weekStart !== ws) { ch.weekEarned=0; ch.weekPenalties=0; ch.weekStart=ws; }
+    if (!Array.isArray(ch.carry)) ch.carry = [];
+    if (ch.weekStart !== ws) closeWeek(ch, ws);
 
     if (!Array.isArray(ch.earningChores)) ch.earningChores = [];
     ch.earningChores.forEach(function(c) { if (!c.lastDone) c.lastDone=''; if (c.lastDone !== td) c.done=false; });
@@ -292,7 +305,6 @@ function applyResets(s) {
 
     if (ch.goalSaved === 0 && ch.totalBanked === 0) ch.goalSaved = 5.00;
 
-    if (typeof ch.weekSaved !== 'boolean') ch.weekSaved = false;
     if (typeof ch.weeklyLog !== 'object' || !ch.weeklyLog) ch.weeklyLog = {};
     delete ch.manualStreak;
     if (!Array.isArray(ch.choresDates)) ch.choresDates = [];
@@ -300,7 +312,6 @@ function applyResets(s) {
 
 
 
-    if (ch.weekSaved && !ch.weekSavedDate) ch.weekSaved = false;
 
     delete ch.activityLog;
 
@@ -1099,11 +1110,9 @@ function renderMain() {
     '<div style="font-family:Fredoka One,Arial,sans-serif;font-size:1rem;color:var(--c-accent1,#9775fa);margin-top:2px">'+(savedPct>=100?'🎉':savedPct+'%')+'</div>' +
     '</div></div>' +
 
-    (savingsDue(ch) && net > 0
-      ? '<button class="jar-save-btn" id="jarSaveBtn" style="margin-bottom:12px">💰 Add this week\'s £'+net.toFixed(2)+' to pot!</button>'
-      : ch.weekSaved && !savingsDue(ch)
-      ? '<div style="text-align:center;font-size:.9rem;font-weight:700;color:var(--green);margin-bottom:12px">✅ This week\'s earnings added to your pot!</div>'
-      : '<div style="text-align:center;font-size:.82rem;font-weight:700;color:var(--text-mid);margin-bottom:12px">'+(net>0?'💰 £'+net.toFixed(2)+' ready to add on Saturday':'Nothing earned yet this week')+'</div>') +
+    (savingsDue(ch)
+      ? '<button class="jar-save-btn" id="jarSaveBtn" style="margin-bottom:12px">'+saveBtnLabel(ch)+'</button>'
+      : '<div style="text-align:center;font-size:.82rem;font-weight:700;color:var(--text-mid);margin-bottom:12px">'+(net>0?'✅ All caught up — this week\'s £'+net.toFixed(2)+' is added on Saturday':'Nothing earned yet this week')+'</div>') +
 
     ((ch.goalSaved||0) > 0
       ? '<button id="bankNowBtn" style="width:100%;background:#f8f8fc;border:1.5px solid #e0e0e0;border-radius:10px;padding:9px;font-family:Fredoka One,Arial,sans-serif;font-size:.85rem;color:#868e96;cursor:pointer;margin-top:6px">Bank it early (£'+(ch.goalSaved||0).toFixed(2)+')</button>'
@@ -1205,6 +1214,7 @@ function renderMain() {
     '<div><div class="p-label">Deductions (£)</div>' +
     '<input class="form-input" id="overrideWeekPenalties" type="number" step="0.01" min="0" value="'+(ch.weekPenalties||0).toFixed(2)+'" style="text-align:center"></div>' +
     '</div>' +
+    '<div style="margin-bottom:7px"><div class="p-label">Unsaved from earlier weeks (£)</div><input class="form-input" id="overrideCarry" type="number" step="0.01" min="0" value="'+carryTotal(ch).toFixed(2)+'" style="text-align:center"></div>' +
     '<div style="margin-bottom:7px"><div class="p-label">Streak days (manual)</div>' +
     '<input class="form-input" id="overrideStreak" type="number" step="1" min="0" placeholder="Leave blank to auto-calculate" style="text-align:center"></div>' +
     '<button class="btn-save" id="applyOverrideBtn" style="width:100%">Apply Changes</button>' +
@@ -1270,15 +1280,15 @@ function renderMain() {
         _testSnapshot = JSON.parse(JSON.stringify(state));
         _testSaturday = true;
 
-        state.children.forEach(function(ch) { ch.weekSaved = false; });
+        state.children.forEach(function(ch) { simulateWeekEnd(ch); });
       } else {
 
         _testSaturday = false;
-        if (_testSnapshot) {
+        if (_testSnapshot && !_testMode) {
           state = applyResets(JSON.parse(JSON.stringify(_testSnapshot)));
           _testSnapshot = null;
-          saveLocal();
-        }
+          save();
+        } else { _testSnapshot = null; }
       }
       render();
     });
@@ -1294,7 +1304,9 @@ function renderMain() {
       var we = parseFloat(document.getElementById('overrideWeekEarned').value);
       var wp = parseFloat(document.getElementById('overrideWeekPenalties').value);
       var sk = document.getElementById('overrideStreak').value;
+    var cy = parseFloat(document.getElementById('overrideCarry').value);
       if (!isNaN(gs)) ch.goalSaved = +gs.toFixed(2);
+    if (!isNaN(cy)) ch.carry = cy > 0 ? [{ws:'manual', net:+cy.toFixed(2)}] : [];
       if (!isNaN(tb)) ch.totalBanked = +tb.toFixed(2);
       if (!isNaN(we)) ch.weekEarned = Math.min(BONUS_CAP, +we.toFixed(2));
       if (!isNaN(wp)) ch.weekPenalties = Math.min(WEEKLY_BASE, +wp.toFixed(2));
@@ -1478,7 +1490,7 @@ function renderMain() {
     } else {
       jsb.dataset.armed = '1'; jsb.textContent = '✅ Tap again to confirm!'; jsb.classList.add('armed');
       setTimeout(function() {
-        if (jsb.dataset.armed==='1') { jsb.dataset.armed='0'; jsb.classList.remove('armed'); jsb.textContent='💰 Save this week\'s £'+weekNet(ch).toFixed(2)+'!'; }
+        if (jsb.dataset.armed==='1') { jsb.dataset.armed='0'; jsb.classList.remove('armed'); jsb.textContent=saveBtnLabel(ch); }
       }, 3000);
     }
   });
@@ -1732,6 +1744,7 @@ function renderParentOnly() {
     '<div><div class="p-label">Deductions (\u00a3)</div>' +
     '<input class="form-input" id="overrideWeekPenalties" type="number" step="0.01" min="0" value="'+(ch.weekPenalties||0).toFixed(2)+'" style="text-align:center"></div>' +
     '</div>' +
+    '<div style="margin-bottom:7px"><div class="p-label">Unsaved from earlier weeks (£)</div><input class="form-input" id="overrideCarry" type="number" step="0.01" min="0" value="'+carryTotal(ch).toFixed(2)+'" style="text-align:center"></div>' +
     '<div style="margin-bottom:7px"><div class="p-label">Streak days (manual)</div>' +
     '<input class="form-input" id="overrideStreak" type="number" step="1" min="0" placeholder="Leave blank to auto-calculate" style="text-align:center"></div>' +
     '<button class="btn-save" id="applyOverrideBtn" style="width:100%">Apply Changes</button></div>' +
@@ -1813,7 +1826,9 @@ function renderParentOnly() {
     var we = parseFloat(document.getElementById('overrideWeekEarned').value);
     var wp = parseFloat(document.getElementById('overrideWeekPenalties').value);
     var sk = document.getElementById('overrideStreak').value;
+    var cy = parseFloat(document.getElementById('overrideCarry').value);
     if (!isNaN(gs)) ch.goalSaved = +gs.toFixed(2);
+    if (!isNaN(cy)) ch.carry = cy > 0 ? [{ws:'manual', net:+cy.toFixed(2)}] : [];
     if (!isNaN(tb)) ch.totalBanked = +tb.toFixed(2);
     if (!isNaN(we)) ch.weekEarned = Math.min(BONUS_CAP, +we.toFixed(2));
     if (!isNaN(wp)) ch.weekPenalties = Math.min(WEEKLY_BASE, +wp.toFixed(2));
@@ -1832,11 +1847,11 @@ function renderParentOnly() {
     if (!_testSaturday) {
       _testSnapshot = JSON.parse(JSON.stringify(state));
       _testSaturday = true;
-      state.children.forEach(function(ch){ch.weekSaved=false;});
+      state.children.forEach(function(ch){ simulateWeekEnd(ch); });
     } else {
       _testSaturday = false;
 
-      if (_testSnapshot && !_testMode) { state=applyResets(JSON.parse(JSON.stringify(_testSnapshot))); _testSnapshot=null; saveLocal(); }
+      if (_testSnapshot && !_testMode) { state=applyResets(JSON.parse(JSON.stringify(_testSnapshot))); _testSnapshot=null; save(); }
       else { _testSnapshot=null; }
     }
     renderParentOnly();
@@ -2052,8 +2067,8 @@ function doBankNow(ch) {
 
 function doSaveToJar(childId) {
   var ch = state.children.find(function(c){return c.id===childId;});
-  var net = weekNet(ch);
-  if (net <= 0) { showMsg('Nothing to save yet!', '#e03131'); return; }
+  if (!ch) return;
+  if (carryTotal(ch) <= 0) { showMsg('Nothing waiting to add yet!', '#e03131'); return; }
 
   var numCoins = 30;
   for (var i=0;i<numCoins;i++) {
@@ -2071,12 +2086,12 @@ function doSaveToJar(childId) {
   }
 
   setTimeout(function() {
-    ch.goalSaved    = +((ch.goalSaved||0) + net).toFixed(2);
-    ch.weekEarned   = 0; ch.weekPenalties = 0;
-    ch.weekStart    = weekStart();
-    ch.weekSaved    = true; ch.weekSavedDate = todayStr();
-    ch.earningChores.forEach(function(c){c.done=false;c.lastDone='';});
-    ch.expectedDone = {};
+    ch = state.children.find(function(c){return c.id===childId;}) || ch;
+    var amount = carryTotal(ch);
+    if (amount <= 0) { render(); return; }
+    ch.goalSaved    = +((ch.goalSaved||0) + amount).toFixed(2);
+    ch.carry        = [];
+    ch.weekSavedDate = todayStr();
     var nbSat = checkSavingsBadges(ch);
     if (nbSat.length) setTimeout(function(){queueBadge(nbSat[0]);}, 2800);
     save(); render();
