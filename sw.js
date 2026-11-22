@@ -1,4 +1,4 @@
-const CACHE = 'projectpocket-v3';
+const CACHE = 'projectpocket-v4';
 const ASSETS = [
   './',
   './index.html',
