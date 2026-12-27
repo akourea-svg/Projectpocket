@@ -207,6 +207,16 @@ function closeWeek(ch, newWs) {
   for (var i = 1; i < weeks; i++) ch.carry.push({ws: 'missed', net: WEEKLY_BASE}); // weeks the app was never opened: base allowance
   ch.weekEarned = 0; ch.weekPenalties = 0; ch.weekStart = newWs;
 }
+// Add/deduct on the most recent unsaved week before it is added to the pot.
+function adjustPrevWeek(childId, delta) {
+  var ch = state.children.find(function(c){return c.id===childId;});
+  if (!ch || !Array.isArray(ch.carry) || !ch.carry.length) return false;
+  var w = ch.carry[ch.carry.length - 1];
+  w.net = +Math.min(WEEKLY_BASE + BONUS_CAP, Math.max(0, (+w.net || 0) + delta)).toFixed(2);
+  if (w.net <= 0) ch.carry.pop();
+  save();
+  return true;
+}
 function simulateWeekEnd(ch) { // used by Test Saturday mode only
   if (!Array.isArray(ch.carry)) ch.carry = [];
   var n = weekNet(ch);
@@ -1702,16 +1712,27 @@ function renderParentOnly() {
   var canDeductP = (ch.weekPenalties||0) < WEEKLY_BASE;
   var canBonusP = canAddBonus(ch);
   var bonP = +((ch.weekEarned||0)).toFixed(2);
+  var prevW = (ch.carry && ch.carry.length) ? ch.carry[ch.carry.length-1] : null;
+  var prevNet = prevW ? (+prevW.net || 0) : 0;
 
   pc.innerHTML =
     '<div style="padding:14px">' +
     '<div class="deduction-section" style="margin-top:0;margin-bottom:12px">' +
-    '<div class="deduction-label">'+ch.name+' \u2014 Quick Actions</div>' +
+    '<div class="deduction-label">'+ch.name+' \u2014 this week</div>' +
     '<div class="deduction-sub">Bonus: +\u00a3'+bonP.toFixed(2)+' \u00b7 Deductions: \u2212\u00a3'+(ch.weekPenalties||0).toFixed(2)+'</div>' +
     '<div class="deduction-row">' +
     '<button class="deduction-btn" id="pDeductBtn" style="background:#868e96"'+(canDeductP?'':' disabled')+'><span class="deduction-btn-icon">\u2212</span><span class="deduction-btn-label">Deduct 25p</span></button>' +
     '<button class="deduction-btn" id="pBonusBtn" style="background:#2f9e44"'+(canBonusP?'':' disabled')+'><span class="deduction-btn-icon">+</span><span class="deduction-btn-label">Bonus 50p</span></button>' +
     '</div></div>' +
+    (prevNet > 0
+      ? '<div class="deduction-section" style="margin-top:0;margin-bottom:12px;background:linear-gradient(135deg,#f3f0ff,#ebe5ff)">' +
+        '<div class="deduction-label">'+ch.name+' — last week, not yet added to pot</div>' +
+        '<div class="deduction-sub">£'+prevNet.toFixed(2)+' for that week · £'+carryTotal(ch).toFixed(2)+' waiting in total</div>' +
+        '<div class="deduction-row">' +
+        '<button class="deduction-btn" id="pPrevDeductBtn" style="background:#868e96"><span class="deduction-btn-icon">−</span><span class="deduction-btn-label">Deduct 25p</span></button>' +
+        '<button class="deduction-btn" id="pPrevBonusBtn" style="background:#2f9e44"'+(prevNet < WEEKLY_BASE + BONUS_CAP ? '' : ' disabled')+'><span class="deduction-btn-icon">+</span><span class="deduction-btn-label">Bonus 50p</span></button>' +
+        '</div></div>'
+      : '') +
     '<div class="parent-panel"><h3>\u{1F468}\u200d\u{1F469}\u200d\u{1F467} Parent Controls \u2014 '+ch.name+'</h3>' +
     '<div class="panel-section"><div class="panel-label">\uD83C\uDFAF Savings Goal</div>' +
     '<div class="goal-edit-row">' +
@@ -1810,6 +1831,16 @@ function renderParentOnly() {
     addPenalty(ch.id);
     switchTab('home');
     window.scrollTo({top:0, behavior:'smooth'});
+  });
+  bindBtn2('pPrevBonusBtn', function() {
+    var cur = state.children.find(function(x){return x.id===ch.id;}) || ch;
+    if (adjustPrevWeek(cur.id, BONUS_AMOUNT)) showMsg('+50p added to last week — £' + carryTotal(cur).toFixed(2) + ' waiting to add', '#2f9e44');
+    renderParentOnly();
+  });
+  bindBtn2('pPrevDeductBtn', function() {
+    var cur = state.children.find(function(x){return x.id===ch.id;}) || ch;
+    if (adjustPrevWeek(cur.id, -PENALTY_AMOUNT)) showMsg('25p deducted from last week — £' + carryTotal(cur).toFixed(2) + ' waiting to add', '#868e96');
+    renderParentOnly();
   });
   bindBtn2('addExpBtn', function(){ addExpectedTask(ch.id); renderParentOnly(); });
   bindBtn2('addChoreBtn', function(){ addChore(ch.id); renderParentOnly(); });
